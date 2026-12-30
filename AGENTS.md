@@ -1,6 +1,6 @@
 # Agent Instructions
 
-Scope: `third_party/7zip`, fork of `ip7z/7zip` (version `26.06` in `C/7zVersion.h`). Upstream C/C++/Asm sources are unchanged; fork changes live in `.github/workflows/build.yml` and `README.md`. The built `7zz` console binary is shipped as `Src/Bin/<OS>/7zz[.exe]` in the parent project.
+Scope: `third_party/7zip`, fork of `ip7z/7zip` (version `26.07` in `C/7zVersion.h`). Upstream C/C++/Asm sources are unchanged; fork changes live in `.github/workflows/build.yml` and `README.md`. The built `7zz` console binary is shipped as `Src/Bin/<OS>/7zz[.exe]` in the parent project.
 
 ## Build
 
