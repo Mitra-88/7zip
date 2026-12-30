@@ -13,15 +13,15 @@ Fork of [ip7z/7zip](https://github.com/ip7z/7zip). The 7-Zip sources are unchang
 | Flags | makefile defaults | MSVC `/arch:AVX2 /GL /Gw /Ob3 /O2` + `/LTCG`; GCC `-march=x86-64-v3 -O3 -flto` `--gc-sections`; clang `-mcpu=apple-m1 -O3 -flto=thin` |
 | Test | `7zz b` benchmark | same benchmark on every platform |
 | Failed build | log artifact, macOS only | `build.log` printed and uploaded per platform |
-| Output | artifacts, 7 days | rolling `nightly` release with zip/tar.gz and SHA-256/512 |
+| Output | artifacts, 7 days | rolling `nightly` release with zip archives and SHA-256/512 |
 
 ## Binaries
 
 The `nightly` release is deleted and recreated on every build:
 
-- `7zz-windows-x64-v3-<sha>-<date>.zip`
-- `7zz-linux-x64-v3-<sha>-<date>.tar.gz`
-- `7zz-macos-arm64-<sha>-<date>.tar.gz`
+- `7zz-x86_64-pc-windows-msvc-<version>-<sha>.zip`
+- `7zz-x86_64-unknown-linux-gnu-<version>-<sha>.zip`
+- `7zz-aarch64-apple-darwin-<version>-<sha>.zip`
 
 x86-64 builds need Haswell (2013) or Zen (2017); arm64 needs macOS 11.
 

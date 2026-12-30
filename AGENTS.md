@@ -19,14 +19,14 @@ Scope: `third_party/7zip`, fork of `ip7z/7zip` (version `26.07` in `C/7zVersion.
 
 - Workflow `Nightly 7zz console`: push to `main`, daily 03:00 UTC, or manual `workflow_dispatch` (`force` input). Every job is gated on `github.repository == 'Mitra-88/7zip'`.
 - The `changes` job compares HEAD to the commit at the `nightly` tag and skips when HEAD equals the tag or only `DOC/` and `*.md` changed; a missing tag or diff forces a build.
-- Build jobs hand off transport artifacts (`7zz-windows-x64-v3`, `7zz-linux-x64-v3`, `7zz-macos-arm64`); the `release` job packages `7zz` + `DOC/License.txt` as `7zz-<platform>-<sha>-<date>.(zip|tar.gz)` with SHA-256/512, deletes the old `nightly` release and tag, then recreates them. `BASE_VERSION` comes from `MY_VERSION_NUMBERS` in `C/7zVersion.h`.
+- Build jobs hand off transport artifacts (`7zz-windows-x64-v3`, `7zz-linux-x64-v3`, `7zz-macos-arm64`); the `release` job packages `7zz` + `DOC/License.txt` as `7zz-x86_64-pc-windows-msvc-<version>-<sha>.zip`, `7zz-x86_64-unknown-linux-gnu-<version>-<sha>.zip`, and `7zz-aarch64-apple-darwin-<version>-<sha>.zip` with SHA-256/512, deletes the old `nightly` release and tag, then recreates them with release notes matching fastgmad (metadata table, linked changes and compare link, downloads table, checksum details). `VERSION` comes from `MY_VERSION_NUMBERS` in `C/7zVersion.h`, and the macOS job records `macos-version.txt` for the download label.
 
 ## Gotchas & quirks
 
 - x86-64-v3 (AVX2, BMI1/2, F16C, FMA, LZCNT, MOVBE, XSAVE) is intentional; Windows uses MSVC `/arch:AVX2` as the closest documented equivalent. Do not lower the baseline to fix a local toolchain.
 - Keep fork additions in `.github/` and `README.md`. Upstream sync per README: `git fetch https://github.com/ip7z/7zip.git main`, `git merge FETCH_HEAD`, `git push origin main`.
 - Upstream's `macos-build.yml` was deliberately removed (commit `e3db1d3`); `build.yml` is the only workflow. Action pins use commit SHAs with version comments; keep the pin when bumping.
-- The parent's tool recovery requires exactly one `nightly` asset per OS keyword (`windows`, `linux`, `macos`) with a GitHub `digest` and `size`; package names must keep those keywords.
+- The parent's tool recovery requires exactly one `nightly` asset per OS keyword (`windows`, `linux`, `darwin`/`macos`) with a GitHub `digest` and `size`; package names must keep those keywords.
 - `DOC/` and `*.md` changes alone never trigger a build; they ship only with a later source or workflow change.
-- Release notes diff `nightly..HEAD`, cap at 20 commits, and fall back to the last 10 commits when the tag is unavailable.
+- Release notes diff `nightly..HEAD`, cap at 20 commits, link each commit and a compare view, and fall back to the current commit when the tag is unavailable.
 - Build logs from failed jobs are uploaded as `build-log-<platform>` artifacts (7 days); transport artifacts are deleted after release.
