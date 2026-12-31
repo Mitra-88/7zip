@@ -201,6 +201,27 @@ jobs:
         working-directory: CPP/7zip/Bundles/Alone2/x64
         run: 7zz.exe b -md22 -mtic=31 -mmt2 -bt
 
+      - name: Build 7z.dll and 7zbridge
+        shell: cmd
+        working-directory: CPP/7zip
+        env:
+          LFLAGS: /LTCG
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSINSTALL=%%i"
+          if not defined VSINSTALL (echo Visual Studio installation not found & exit /b 1)
+          call "%VSINSTALL%\VC\Auxiliary\Build\vcvars64.bat"
+          pushd Bundles\Format7zF
+          nmake /NOLOGO -f makefile PLATFORM=x64 CFLAGS_O1="$(CFLAGS) /arch:AVX2 /GL /Gw /Ob3 /O2" CFLAGS_O2="$(CFLAGS) /arch:AVX2 /GL /Gw /Ob3 /O2" > build.log 2>&1
+          if errorlevel 1 exit /b 1
+          popd
+          pushd UI\Bridge
+          nmake /NOLOGO -f makefile PLATFORM=x64 CFLAGS_O1="$(CFLAGS) /arch:AVX2 /GL /Gw /Ob3 /O2" CFLAGS_O2="$(CFLAGS) /arch:AVX2 /GL /Gw /Ob3 /O2" > build.log 2>&1
+          if errorlevel 1 exit /b 1
+          popd
+          UI\Bridge\x64\7zbridge.exe --protocol --library Bundles\Format7zF\x64\7z.dll | findstr /C:"\"report_v\":1" >nul
+          if errorlevel 1 exit /b 1
+          python UI\Bridge\tests\test_bridge.py UI\Bridge\x64\7zbridge.exe Bundles\Format7zF\x64\7z.dll
+
       - name: Show build log (on failure)
         if: failure()
         shell: pwsh
@@ -227,6 +248,22 @@ jobs:
         with:
           name: 7zz-windows-x64-v3
           path: dist/
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Stage 7-Zip bridge artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist-bridge | Out-Null
+          Copy-Item CPP/7zip/UI/Bridge/x64/7zbridge.exe dist-bridge/
+          Copy-Item CPP/7zip/Bundles/Format7zF/x64/7z.dll dist-bridge/
+          Copy-Item DOC/License.txt dist-bridge/
+
+      - name: Upload 7-Zip bridge artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: 7zbridge-windows-x64-v3
+          path: dist-bridge/
           retention-days: 1
           if-no-files-found: error
 
@@ -329,6 +366,38 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+      - name: Build 7z.so and 7zbridge
+        working-directory: CPP/7zip
+        run: |
+          set -o pipefail
+          (cd Bundles/Format7zF && make -j"$(nproc)" -f makefile.gcc \
+            MY_ARCH="-march=x86-64-v3" \
+            FLAGS_FLTO="-O3 -flto=auto -pipe -fno-semantic-interposition -fno-plt -ffunction-sections -fdata-sections" \
+            CFLAGS_WARN_WALL="-Wall -Wextra" 2>&1 | tee build.log)
+          (cd UI/Bridge && make -j"$(nproc)" -f makefile.gcc \
+            MY_ARCH="-march=x86-64-v3" \
+            FLAGS_FLTO="-O3 -flto=auto -pipe -fno-semantic-interposition -fno-plt -ffunction-sections -fdata-sections" \
+            LDFLAGS_STATIC_3="-static-libstdc++ -Wl,--gc-sections" \
+            CFLAGS_WARN_WALL="-Wall -Wextra" 2>&1 | tee build.log)
+          file Bundles/Format7zF/_o/7z.so UI/Bridge/_o/7zbridge
+          UI/Bridge/_o/7zbridge --protocol --library Bundles/Format7zF/_o/7z.so | grep -F '"report_v":1'
+          python3 UI/Bridge/tests/test_bridge.py UI/Bridge/_o/7zbridge Bundles/Format7zF/_o/7z.so
+
+      - name: Stage 7-Zip bridge artifact
+        run: |
+          mkdir -p dist-bridge
+          cp CPP/7zip/UI/Bridge/_o/7zbridge dist-bridge/
+          cp CPP/7zip/Bundles/Format7zF/_o/7z.so dist-bridge/
+          cp DOC/License.txt dist-bridge/
+
+      - name: Upload 7-Zip bridge artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: 7zbridge-linux-x64-v3
+          path: dist-bridge/
+          retention-days: 1
+          if-no-files-found: error
+
   # ---------------------------------------------------------------------------
   # macOS arm64 (Apple Silicon runner, macos-26 image) — Apple clang 21.
   # Injection points are the same as the Linux job (MY_ARCH, FLAGS_FLTO).
@@ -406,6 +475,39 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+      - name: Build 7z.so and 7zbridge
+        working-directory: CPP/7zip
+        run: |
+          set -o pipefail
+          (cd Bundles/Format7zF && make -j"$(sysctl -n hw.ncpu)" -f makefile.gcc \
+            CC=clang CXX=clang++ \
+            MY_ARCH="-arch arm64 -mcpu=apple-m1" \
+            FLAGS_FLTO="-O3 -flto=thin" \
+            CFLAGS_WARN_WALL="-Wall -Wextra" 2>&1 | tee build.log)
+          (cd UI/Bridge && make -j"$(sysctl -n hw.ncpu)" -f makefile.gcc \
+            CC=clang CXX=clang++ \
+            MY_ARCH="-arch arm64 -mcpu=apple-m1" \
+            FLAGS_FLTO="-O3 -flto=thin" \
+            CFLAGS_WARN_WALL="-Wall -Wextra" 2>&1 | tee build.log)
+          UI/Bridge/_o/7zbridge --protocol --library Bundles/Format7zF/_o/7z.so | grep -F '"report_v":1'
+          python3 UI/Bridge/tests/test_bridge.py UI/Bridge/_o/7zbridge Bundles/Format7zF/_o/7z.so
+
+      - name: Stage 7-Zip bridge artifact
+        run: |
+          mkdir -p dist-bridge
+          cp CPP/7zip/UI/Bridge/_o/7zbridge dist-bridge/
+          cp CPP/7zip/Bundles/Format7zF/_o/7z.so dist-bridge/
+          cp DOC/License.txt dist-bridge/
+          sw_vers -productVersion > dist-bridge/macos-version.txt
+
+      - name: Upload 7-Zip bridge artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: 7zbridge-macos-arm64
+          path: dist-bridge/
+          retention-days: 1
+          if-no-files-found: error
+
   # ---------------------------------------------------------------------------
   # Package the three binaries as zip archives and publish ONE rolling GitHub
   # Release tagged "nightly" with the same release notes layout as fastgmad:
@@ -451,6 +553,9 @@ jobs:
           (cd "pkgs/7zz-windows-x64-v3" && zip -9 -q "../../release-out/7zz-x86_64-pc-windows-msvc-${VERSION}-${SHORT_SHA}.zip" 7zz.exe License.txt)
           (cd "pkgs/7zz-linux-x64-v3" && zip -9 -q "../../release-out/7zz-x86_64-unknown-linux-gnu-${VERSION}-${SHORT_SHA}.zip" 7zz License.txt)
           (cd "pkgs/7zz-macos-arm64" && zip -9 -q "../../release-out/7zz-aarch64-apple-darwin-${VERSION}-${SHORT_SHA}.zip" 7zz License.txt)
+          (cd "pkgs/7zbridge-windows-x64-v3" && zip -9 -q "../../release-out/7zbridge-x86_64-pc-windows-msvc-${VERSION}-${SHORT_SHA}.zip" 7zbridge.exe 7z.dll License.txt)
+          (cd "pkgs/7zbridge-linux-x64-v3" && zip -9 -q "../../release-out/7zbridge-x86_64-unknown-linux-gnu-${VERSION}-${SHORT_SHA}.zip" 7zbridge 7z.so License.txt)
+          (cd "pkgs/7zbridge-macos-arm64" && zip -9 -q "../../release-out/7zbridge-aarch64-apple-darwin-${VERSION}-${SHORT_SHA}.zip" 7zbridge 7z.so License.txt)
 
           {
             echo "SHORT_SHA=${SHORT_SHA}"
@@ -509,6 +614,9 @@ jobs:
               7zz-x86_64-pc-windows-msvc-*) platform="Windows x64 (MSVC)" ;;
               7zz-x86_64-unknown-linux-gnu-*) platform="Linux x64 (GNU)" ;;
               7zz-aarch64-apple-darwin-*) platform="macOS arm64${MACOS_VERSION:+ (macOS ${MACOS_VERSION})}" ;;
+              7zbridge-x86_64-pc-windows-msvc-*) platform="Bridge Windows x64 (MSVC)" ;;
+              7zbridge-x86_64-unknown-linux-gnu-*) platform="Bridge Linux x64 (GNU)" ;;
+              7zbridge-aarch64-apple-darwin-*) platform="Bridge macOS arm64${MACOS_VERSION:+ (macOS ${MACOS_VERSION})}" ;;
               *) platform="Other" ;;
             esac
             echo "| ${platform} | [\`${base}\`](${SERVER}/releases/download/nightly/${base}) |" >> body.md

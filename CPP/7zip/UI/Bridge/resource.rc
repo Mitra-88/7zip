@@ -1,0 +1,3 @@
+#include "../../MyVersionInfo.rc"
+
+MY_VERSION_INFO_APP("Workshop Decompressor 7-Zip bridge", "7zbridge")
