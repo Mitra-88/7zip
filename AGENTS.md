@@ -1,6 +1,6 @@
 # Agent Instructions
 
-Scope: `third_party/7zip`, fork of `ip7z/7zip` (version `26.07` in `C/7zVersion.h`). Upstream C/C++/Asm sources are unchanged; fork changes live in `.github/workflows/build.yml` and `README.md`. The built `7zz` console binary is shipped as `Src/Bin/<OS>/7zz[.exe]` in the parent project.
+Scope: `third_party/7zip`, fork of `ip7z/7zip` (version `26.07` in `C/7zVersion.h`). Upstream C/C++/Asm sources are unchanged; fork changes live in `.github/workflows/build.yml`, `README.md`, and `AGENTS.md`. The built `7zz` console binary is shipped as `resources/bin/<OS>/7zz[.exe]` in the parent project.
 
 ## Build
 
@@ -24,9 +24,9 @@ Scope: `third_party/7zip`, fork of `ip7z/7zip` (version `26.07` in `C/7zVersion.
 ## Gotchas & quirks
 
 - x86-64-v3 (AVX2, BMI1/2, F16C, FMA, LZCNT, MOVBE, XSAVE) is intentional; Windows uses MSVC `/arch:AVX2` as the closest documented equivalent. Do not lower the baseline to fix a local toolchain.
-- Keep fork additions in `.github/` and `README.md`. Upstream sync per README: `git fetch https://github.com/ip7z/7zip.git main`, `git merge FETCH_HEAD`, `git push origin main`.
+- Keep fork additions in `.github/`, `README.md`, and `AGENTS.md`. Upstream sync per README: `git fetch https://github.com/ip7z/7zip.git main`, `git merge FETCH_HEAD`, `git push origin main`.
 - Upstream's `macos-build.yml` was deliberately removed (commit `e3db1d3`); `build.yml` is the only workflow. Action pins use commit SHAs with version comments; keep the pin when bumping.
 - The parent's tool recovery requires exactly one `nightly` asset per OS keyword (`windows`, `linux`, `darwin`/`macos`) with a GitHub `digest` and `size`; package names must keep those keywords.
-- `DOC/` and `*.md` changes alone never trigger a build; they ship only with a later source or workflow change.
+- `DOC/` and `*.md` changes alone skip push/schedule builds unless `workflow_dispatch` sets `force=true`; they ship only with a later source or workflow change.
 - Release notes diff `nightly..HEAD`, cap at 20 commits, link each commit and a compare view, and fall back to the current commit when the tag is unavailable.
 - Build logs from failed jobs are uploaded as `build-log-<platform>` artifacts (7 days); transport artifacts are deleted after release.
