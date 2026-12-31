@@ -60,3 +60,6 @@ OBJS = \
   $(CURRENT_OBJS) \
 
 include ../../7zip_gcc.mak
+
+$O/7zbridge.o: 7zbridge.cpp
+	$(CXX) $(CXXFLAGS) $<
