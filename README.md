@@ -1,7 +1,7 @@
 # 7-Zip on GitHub
 7-Zip website: [7-zip.org](https://7-zip.org)
 
-Fork of [ip7z/7zip](https://github.com/ip7z/7zip). The 7-Zip sources are unchanged. Everything added is under `.github/`: it builds the console binary `7zz` with tuned compiler flags and publishes it as a nightly release.
+Fork of [ip7z/7zip](https://github.com/ip7z/7zip). The 7-Zip sources are unchanged. Fork changes live in `.github/`, `README.md`, and `AGENTS.md`: the workflow builds the console binary `7zz` with tuned compiler flags and publishes it as a nightly release.
 
 ## Differences from upstream
 
