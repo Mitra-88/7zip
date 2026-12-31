@@ -31,6 +31,9 @@
 
 #ifndef _WIN32
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #endif
 
 #ifdef _WIN32
@@ -1383,6 +1386,32 @@ static bool ParseExtractOptions(const std::vector<UString> &args, size_t start,
   return true;
 }
 
+static FString GetBridgeDirPrefix()
+{
+#ifdef _WIN32
+  return NDLL::GetModuleDirPrefix();
+#else
+  char buf[4096];
+#ifdef __APPLE__
+  UInt32 size = (UInt32)sizeof(buf);
+  if (_NSGetExecutablePath(buf, &size) != 0)
+    return FString("./");
+#else
+  const ssize_t len = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+  if (len <= 0)
+    return FString("./");
+  buf[len] = 0;
+#endif
+  FString s(buf);
+  const int pos = s.ReverseFind_PathSepar();
+  if (pos >= 0)
+    s.DeleteFrom((unsigned)(pos + 1));
+  if (s.IsEmpty())
+    s = "./";
+  return s;
+#endif
+}
+
 int main(int argc, char **argv)
 {
   (void)argc;
@@ -1446,9 +1475,9 @@ int main(int argc, char **argv)
     if (libraryPath.IsEmpty())
     {
 #ifdef _WIN32
-      libraryPath = NDLL::GetModuleDirPrefix() + FTEXT("7z.dll");
+      libraryPath = GetBridgeDirPrefix() + FTEXT("7z.dll");
 #else
-      libraryPath = NDLL::GetModuleDirPrefix() + FTEXT("7z.so");
+      libraryPath = GetBridgeDirPrefix() + FTEXT("7z.so");
 #endif
     }
     LoadedLibrary loaded;
@@ -1499,9 +1528,9 @@ int main(int argc, char **argv)
     if (libraryPath.IsEmpty())
     {
 #ifdef _WIN32
-      libraryPath = NDLL::GetModuleDirPrefix() + FTEXT("7z.dll");
+      libraryPath = GetBridgeDirPrefix() + FTEXT("7z.dll");
 #else
-      libraryPath = NDLL::GetModuleDirPrefix() + FTEXT("7z.so");
+      libraryPath = GetBridgeDirPrefix() + FTEXT("7z.so");
 #endif
     }
     LoadedLibrary loaded;
