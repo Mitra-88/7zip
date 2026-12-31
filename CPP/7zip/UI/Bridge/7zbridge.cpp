@@ -661,6 +661,8 @@ Z7_COM7F_IMF(CBridgeExtractCallback::GetStream(UInt32 index,
 
   if (askExtractMode != NArchive::NExtract::NAskMode::kExtract)
     return S_OK;
+  if (entry.kind == "other")
+    return S_OK;
 
   SafePath safe = MakeSafePath(entry.path);
   entry.output = safe.utf8;
@@ -952,6 +954,12 @@ static void AddEntryMetadata(EntryRecord &entry, IInArchive *archive, UInt32 ind
     entry.kind = "symlink";
     entry.link_target = ToUtf8(symlink);
     entry.has_link_target = true;
+  }
+  else if (hardlinkPresent && !hardlink.IsEmpty())
+  {
+    entry.kind = "other";
+    entry.write_ok = false;
+    entry.reason = "hard links are not supported";
   }
   else
   {
