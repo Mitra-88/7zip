@@ -28,9 +28,9 @@ WIN_OBJS = \
 7ZIP_COMMON_OBJS = \
   $O\FileStreams.obj \
 
-C_OBJS = \
+C_OBJS = $(C_OBJS) \
   $O\Alloc.obj \
-  $O\7zCrc.obj \
-  $O\7zCrcOpt.obj \
+  $O\CpuArch.obj
 
+!include "../../Crc.mak"
 !include "../../7zip.mak"

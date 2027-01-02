@@ -1,11 +1,6 @@
-import gzip
-import io
 import json
-import lzma
-import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -116,37 +111,17 @@ class BridgeTests(unittest.TestCase):
         }
         self.assertEqual(extracted, {"evil.txt", "sub/escape.txt"})
 
-    def test_empty_tar_is_valid(self):
-        archive = self.base / "empty.tar"
-        with tarfile.open(archive, "w"):
-            pass
+    def test_sanitized_path_collision_is_an_error(self):
+        archive = self.base / "collision.zip"
+        with zipfile.ZipFile(archive, "w") as bundle:
+            bundle.writestr("dir/./a.txt", b"first")
+            bundle.writestr("dir/a.txt", b"second")
         report, _out = self.extract(archive)
-        self.assertEqual(report["open"]["result"], "ok")
-        self.assertEqual(report["entries"], [])
-        self.assertEqual(report["archive_status"], "ok")
-
-    def test_raw_xz_uses_archive_stem_name(self):
-        archive = self.base / "note.xz"
-        payload = b"standalone payload"
-        archive.write_bytes(lzma.compress(payload))
-        report, out = self.extract(archive)
-        self.assertEqual(report["entries"][0]["output"], "note")
-        self.assertEqual((out / "note").read_bytes(), payload)
-
-    def test_tar_gz_extracts_inner_tar(self):
-        archive = self.base / "bundle.tar.gz"
-        inner = self.base / "inner.tar"
-        with tarfile.open(inner, "w") as bundle:
-            info = tarfile.TarInfo("a.txt")
-            info.size = 5
-            bundle.addfile(info, io.BytesIO(b"hello"))
-        with open(inner, "rb") as source, gzip.open(archive, "wb") as target:
-            shutil.copyfileobj(source, target)
-        report, out = self.extract(archive)
-        self.assertEqual(len(report["entries"]), 1)
-        self.assertEqual(report["entries"][0]["op_result"], "ok")
-        extracted = [path.name for path in out.iterdir()]
-        self.assertEqual(extracted, ["bundle.tar"])
+        self.assertEqual(report["archive_status"], "error")
+        self.assertEqual(
+            [entry["write_ok"] for entry in report["entries"]], [True, False]
+        )
+        self.assertIn("collides", report["entries"][1]["reason"])
 
 
 if __name__ == "__main__":

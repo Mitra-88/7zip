@@ -1,7 +1,7 @@
 # Builds the 7-Zip console version ("7zz" — the standalone console binary with
-# all codecs compiled in) for Windows x64, Linux x64 and macOS arm64, and
-# publishes the result as ONE rolling "nightly" GitHub Release that is
-# replaced on every run (release tag: `nightly`).
+# all codecs compiled in) for Windows x64 and Linux x64, and publishes the
+# result as ONE rolling "nightly" GitHub Release that is replaced on every run
+# (release tag: `nightly`).
 #
 # Triggers:
 #   * push       — every commit to main
@@ -15,28 +15,25 @@
 # job creates. Git history, i.e. the commit, is the record of "a change in the
 # repo" — comparing against it means a scheduled run with no new commits, or a
 # push that only touched documentation, costs a few seconds instead of a full
-# three-platform rebuild + release. Documentation (DOC/, *.md) is excluded;
+# rebuild + release. Documentation (DOC/, *.md) is excluded;
 # workflow files are not, because editing them changes how the binary is built
 # and should therefore be exercised by a real run.
 #
 # Runners are pinned to the documented images:
 #   * windows-2025  — VS Enterprise 2026 18.9 (MSVC 14.51 toolset)
 #   * ubuntu-26.04  — GCC 15.2, make, zip, file preinstalled
-#   * macos-26      — Xcode 26.6 / Apple clang 21 (arm64)
 # Nothing needs to be installed on any runner.
 #
-# Toolchains: Windows = MSVC (cl), Linux = GCC, macOS = Apple clang.
+# Toolchains: Windows = MSVC (cl), Linux = GCC.
 # Every flag below is taken from the official compiler references, which are
 # also mirrored locally in AI-Agents-Docs/:
 #   MSVC : https://learn.microsoft.com/en-us/cpp/build/reference/compiler-options
 #          (/O1 /O2, /Ob, /Oi, /Ot, /Oy, /arch, /GL, /Gw, /Zc:inline, /favor)
-#   Clang: https://clang.llvm.org/docs/ClangCommandLineReference.html
-#          (plus clang/docs/CommandGuide/clang.md for -mcpu/-march handling)
 #   GCC  : https://gcc.gnu.org/onlinedocs/
 #          (Optimize Options, Code Gen Options, Overall Options, x86 Options,
 #           Link Options)
 #
-# The three build jobs hand their binaries to the release job via short-lived
+# The two build jobs hand their binaries to the release job via short-lived
 # transport artifacts (1 day retention, deleted again once the release is
 # published) — the actual deliverable is the GitHub Release.
 #
@@ -50,8 +47,7 @@
 # F16C, FMA, LZCNT, MOVBE, XSAVE (needs Intel Haswell 2013+ / AMD Zen 2017+).
 # MSVC has no equivalent switch: /arch:AVX2 is the closest documented x64
 # option and is described there as AVX2 plus FMA and "certain BMI
-# instructions", not as the whole psABI level. arm64 targets the Apple M-series
-# level (apple-m1).
+# instructions", not as the whole psABI level.
 
 name: Nightly 7zz console
 
@@ -222,17 +218,27 @@ jobs:
           if errorlevel 1 exit /b 1
           python UI\Bridge\tests\test_bridge.py UI\Bridge\x64\7zbridge.exe Bundles\Format7zF\x64\7z.dll
 
-      - name: Show build log (on failure)
+      - name: Show build logs (on failure)
         if: failure()
         shell: pwsh
-        run: Get-Content CPP/7zip/Bundles/Alone2/build.log -Tail 100
+        run: |
+          foreach ($log in @(
+            "CPP/7zip/Bundles/Alone2/build.log",
+            "CPP/7zip/Bundles/Format7zF/build.log",
+            "CPP/7zip/UI/Bridge/build.log"
+          )) {
+            if (Test-Path $log) { "--- $log ---"; Get-Content $log -Tail 100 }
+          }
 
-      - name: Upload build log (on failure)
+      - name: Upload build logs (on failure)
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-log-windows-x64
-          path: CPP/7zip/Bundles/Alone2/build.log
+          path: |
+            CPP/7zip/Bundles/Alone2/build.log
+            CPP/7zip/Bundles/Format7zF/build.log
+            CPP/7zip/UI/Bridge/build.log
           if-no-files-found: warn
           retention-days: 7
 
@@ -343,12 +349,15 @@ jobs:
           file _o/7zz
           ./_o/7zz b -md22 -mtic=31 -mmt2 -bt
 
-      - name: Upload build log (on failure)
+      - name: Upload build logs (on failure)
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-log-linux-x64
-          path: CPP/7zip/Bundles/Alone2/build.log
+          path: |
+            CPP/7zip/Bundles/Alone2/build.log
+            CPP/7zip/Bundles/Format7zF/build.log
+            CPP/7zip/UI/Bridge/build.log
           if-no-files-found: warn
           retention-days: 7
 
@@ -399,117 +408,7 @@ jobs:
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
-  # macOS arm64 (Apple Silicon runner, macos-26 image) — Apple clang 21.
-  # Injection points are the same as the Linux job (MY_ARCH, FLAGS_FLTO).
-  #   * MY_ARCH="-arch arm64 -mcpu=apple-m1" — arm64 at the Apple M-series
-  #     level, the ARM64 counterpart of picking an x86-64 micro-architecture
-  #     level: on macOS the CPU is always an Apple core, so the level is named
-  #     directly instead of through a psABI ladder. apple-m1 is a documented
-  #     -mcpu value — clang's reference sends you to -mcpu=help /
-  #     --print-supported-cpus for the list, and --print-enabled-extensions,
-  #     documented for AArch64 only, prints the extensions a given -mcpu turns
-  #     on; GCC's AArch64 page carries the matching crc / crypto / aes feature
-  #     names. This pairs with the MACOSX_DEPLOYMENT_TARGET below: macOS 11 is
-  #     the oldest release that runs on Apple Silicon, so no Apple Silicon Mac
-  #     is excluded.
-  #   * FLAGS_FLTO="-O3 -flto=thin" — same trick as the Linux job. The clang
-  #     ThinLTO page describes it as scalable and incremental because the thin
-  #     link reads module summaries instead of merging modules, after which the
-  #     cross-module optimization backends run in parallel threads; it lists
-  #     ld64, Xcode 8 and later, among the supported linkers, and reports
-  #     results that match full LTO's performance improvement in many cases.
-  #   * CC=clang / CXX=clang++ — explicit, so the makefile skips its GCC-only
-  #     "-s" strip flag; we strip with the macOS strip tool instead.
-  # No -ffunction-sections/-fdata-sections, -Wl,--gc-sections or -Wl,-dead_strip
-  # here: the GCC page pairs the first two with the linker's --gc-sections, and
-  # neither that option nor Mach-O's -dead_strip is documented in the clang
-  # reference, so nothing Darwin-specific is guessed at here. ThinLTO does the
-  # whole-program work instead.
-  # ---------------------------------------------------------------------------
-  macos-arm64:
-    name: macOS arm64 (Apple clang, -mcpu=apple-m1)
-    needs: changes
-    runs-on: macos-26
-    timeout-minutes: 30
-    if: github.repository == 'Mitra-88/7zip' && needs.changes.outputs.build == 'true'
-    env:
-      MACOSX_DEPLOYMENT_TARGET: '11.0'
-    steps:
-      - name: Checkout
-        uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7
-
-      - name: Build 7zz
-        working-directory: CPP/7zip/Bundles/Alone2
-        run: |
-          set -o pipefail
-          make -j"$(sysctl -n hw.ncpu)" -f makefile.gcc \
-            CC=clang CXX=clang++ \
-            MY_ARCH="-arch arm64 -mcpu=apple-m1" \
-            FLAGS_FLTO="-O3 -flto=thin" \
-            CFLAGS_WARN_WALL="-Wall -Wextra" 2>&1 | tee build.log
-          strip _o/7zz
-          file _o/7zz
-          ./_o/7zz b -md22 -mtic=31 -mmt2 -bt
-
-      - name: Upload build log (on failure)
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: build-log-macos-arm64
-          path: CPP/7zip/Bundles/Alone2/build.log
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Stage artifact
-        run: |
-          mkdir -p dist
-          cp CPP/7zip/Bundles/Alone2/_o/7zz dist/
-          cp DOC/License.txt dist/
-          sw_vers -productVersion > dist/macos-version.txt
-
-      - name: Upload (transport to release job)
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: 7zz-macos-arm64
-          path: dist/
-          retention-days: 1
-          if-no-files-found: error
-
-      - name: Build 7z.so and 7zbridge
-        working-directory: CPP/7zip
-        run: |
-          set -o pipefail
-          (cd Bundles/Format7zF && make -j"$(sysctl -n hw.ncpu)" -f makefile.gcc \
-            CC=clang CXX=clang++ \
-            MY_ARCH="-arch arm64 -mcpu=apple-m1" \
-            FLAGS_FLTO="-O3 -flto=thin" \
-            CFLAGS_WARN_WALL="-Wall -Wextra" 2>&1 | tee build.log)
-          (cd UI/Bridge && make -j"$(sysctl -n hw.ncpu)" -f makefile.gcc \
-            CC=clang CXX=clang++ \
-            MY_ARCH="-arch arm64 -mcpu=apple-m1" \
-            FLAGS_FLTO="-O3 -flto=thin" \
-            CFLAGS_WARN_WALL="-Wall -Wextra" 2>&1 | tee build.log)
-          UI/Bridge/_o/7zbridge --protocol --library Bundles/Format7zF/_o/7z.so | grep -F '"report_v":1'
-          python3 UI/Bridge/tests/test_bridge.py UI/Bridge/_o/7zbridge Bundles/Format7zF/_o/7z.so
-
-      - name: Stage 7-Zip bridge artifact
-        run: |
-          mkdir -p dist-bridge
-          cp CPP/7zip/UI/Bridge/_o/7zbridge dist-bridge/
-          cp CPP/7zip/Bundles/Format7zF/_o/7z.so dist-bridge/
-          cp DOC/License.txt dist-bridge/
-          sw_vers -productVersion > dist-bridge/macos-version.txt
-
-      - name: Upload 7-Zip bridge artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: 7zbridge-macos-arm64
-          path: dist-bridge/
-          retention-days: 1
-          if-no-files-found: error
-
-  # ---------------------------------------------------------------------------
-  # Package the three binaries as zip archives and publish ONE rolling GitHub
+  # Package the binaries as zip archives and publish ONE rolling GitHub
   # Release tagged "nightly" with the same release notes layout as fastgmad:
   # the previous nightly release is deleted first, so the tag always marks the
   # latest nightly build (and is what the `changes` job compares against on the
@@ -517,7 +416,7 @@ jobs:
   # ---------------------------------------------------------------------------
   release:
     name: Publish nightly release
-    needs: [changes, windows-x64, linux-x64, macos-arm64]
+    needs: [changes, windows-x64, linux-x64]
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     if: github.repository == 'Mitra-88/7zip' && needs.changes.outputs.build == 'true'
@@ -550,12 +449,11 @@ jobs:
           VERSION="$(sed -n 's/^#define MY_VERSION_NUMBERS "\(.*\)"/\1/p' C/7zVersion.h)"
 
           mkdir -p release-out
+          chmod +x pkgs/7zz-linux-x64-v3/7zz pkgs/7zbridge-linux-x64-v3/7zbridge
           (cd "pkgs/7zz-windows-x64-v3" && zip -9 -q "../../release-out/7zz-x86_64-pc-windows-msvc-${VERSION}-${SHORT_SHA}.zip" 7zz.exe License.txt)
           (cd "pkgs/7zz-linux-x64-v3" && zip -9 -q "../../release-out/7zz-x86_64-unknown-linux-gnu-${VERSION}-${SHORT_SHA}.zip" 7zz License.txt)
-          (cd "pkgs/7zz-macos-arm64" && zip -9 -q "../../release-out/7zz-aarch64-apple-darwin-${VERSION}-${SHORT_SHA}.zip" 7zz License.txt)
           (cd "pkgs/7zbridge-windows-x64-v3" && zip -9 -q "../../release-out/7zbridge-x86_64-pc-windows-msvc-${VERSION}-${SHORT_SHA}.zip" 7zbridge.exe 7z.dll License.txt)
           (cd "pkgs/7zbridge-linux-x64-v3" && zip -9 -q "../../release-out/7zbridge-x86_64-unknown-linux-gnu-${VERSION}-${SHORT_SHA}.zip" 7zbridge 7z.so License.txt)
-          (cd "pkgs/7zbridge-macos-arm64" && zip -9 -q "../../release-out/7zbridge-aarch64-apple-darwin-${VERSION}-${SHORT_SHA}.zip" 7zbridge 7z.so License.txt)
 
           {
             echo "SHORT_SHA=${SHORT_SHA}"
@@ -572,7 +470,7 @@ jobs:
           COMPARE=""
           if [ -n "$PREV" ]; then
             TOTAL="$(git rev-list --count "${PREV}..${GITHUB_SHA}")"
-            CHANGES="$(git log --pretty=format:"- %s ([\`%h\`](${SERVER}/commit/%H))" "${PREV}..${GITHUB_SHA}" | head -20)"
+            CHANGES="$(git log -n 20 --pretty=format:"- %s ([\`%h\`](${SERVER}/commit/%H))" "${PREV}..${GITHUB_SHA}")"
             if [ "$TOTAL" -gt 20 ]; then
               COMPARE="[Compare all ${TOTAL} commits](${SERVER}/compare/${PREV}...${GITHUB_SHA})"
             elif [ "$TOTAL" -gt 0 ]; then
@@ -583,10 +481,6 @@ jobs:
           fi
           if [ -z "$CHANGES" ]; then
             CHANGES="- No changes since previous nightly."
-          fi
-          MACOS_VERSION=""
-          if [ -f pkgs/7zz-macos-arm64/macos-version.txt ]; then
-            MACOS_VERSION="$(tr -d '\r\n' < pkgs/7zz-macos-arm64/macos-version.txt)"
           fi
 
           cat > body.md <<EOF
@@ -613,10 +507,8 @@ jobs:
             case "$base" in
               7zz-x86_64-pc-windows-msvc-*) platform="Windows x64 (MSVC)" ;;
               7zz-x86_64-unknown-linux-gnu-*) platform="Linux x64 (GNU)" ;;
-              7zz-aarch64-apple-darwin-*) platform="macOS arm64${MACOS_VERSION:+ (macOS ${MACOS_VERSION})}" ;;
               7zbridge-x86_64-pc-windows-msvc-*) platform="Bridge Windows x64 (MSVC)" ;;
               7zbridge-x86_64-unknown-linux-gnu-*) platform="Bridge Linux x64 (GNU)" ;;
-              7zbridge-aarch64-apple-darwin-*) platform="Bridge macOS arm64${MACOS_VERSION:+ (macOS ${MACOS_VERSION})}" ;;
               *) platform="Other" ;;
             esac
             echo "| ${platform} | [\`${base}\`](${SERVER}/releases/download/nightly/${base}) |" >> body.md

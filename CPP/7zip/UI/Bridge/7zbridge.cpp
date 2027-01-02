@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -31,9 +32,6 @@
 
 #ifndef _WIN32
 #include <unistd.h>
-#ifdef __APPLE__
-#include <mach-o/dyld.h>
-#endif
 #endif
 
 #ifdef _WIN32
@@ -43,7 +41,7 @@
 #ifndef SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
 #define SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE 0x2
 #endif
-extern "C" __declspec(dllimport) BOOL WINAPI CreateSymbolicLinkW(
+extern "C" __declspec(dllimport) BOOLEAN WINAPI CreateSymbolicLinkW(
     const wchar_t *lpSymlinkFileName, const wchar_t *lpTargetFileName, DWORD dwFlags);
 HINSTANCE g_hInstance = NULL;
 #endif
@@ -361,7 +359,7 @@ static bool IsAsciiReservedName(const UString &name)
       c = (wchar_t)(c - L'a' + L'A');
     base += c;
   }
-  static const wchar_t *kNames[] = { L"CON", L"PRN", L"AUX", L"NUL" };
+  static const wchar_t *kNames[] = { L"CON", L"PRN", L"AUX", L"NUL", L"CONIN$", L"CONOUT$" };
   for (const wchar_t *reserved : kNames)
     if (base == reserved)
       return true;
@@ -369,7 +367,8 @@ static bool IsAsciiReservedName(const UString &name)
       (base.IsPrefixedBy_Ascii_NoCase("COM") || base.IsPrefixedBy_Ascii_NoCase("LPT")))
   {
     wchar_t digit = base[3];
-    if (digit >= L'1' && digit <= L'9' && base.Len() == 4)
+    if (base.Len() == 4 &&
+        ((digit >= L'1' && digit <= L'9') || digit == L'\u00B9' || digit == L'\u00B2' || digit == L'\u00B3'))
       return true;
   }
   return false;
@@ -479,14 +478,63 @@ static bool EnsureOutputPath(const FString &outDir,
   return true;
 }
 
-static bool SymlinkTargetIsSafe(const UString &target, size_t parentDepth)
+static bool SymlinkTargetTraversesLink(const FString &fullPath, const UString &target)
+{
+  const int pos = fullPath.ReverseFind_PathSepar();
+  if (pos < 0)
+    return false;
+  FString current = fullPath;
+  current.DeleteFrom((unsigned)(pos + 1));
+  UString part;
+  bool first = true;
+  auto checkPart = [&]() -> bool
+  {
+    if (part.IsEmpty() || part == L".")
+    {
+      part.Empty();
+      return true;
+    }
+    if (!first)
+      current += FCHAR_PATH_SEPARATOR;
+    current += ToFString(part);
+    first = false;
+    part.Empty();
+    NFind::CFileInfo info;
+    return !(info.Find(current) && info.IsOsSymLink());
+  };
+  for (unsigned i = 0; i < target.Len(); ++i)
+  {
+    const wchar_t c = target[i];
+#ifdef _WIN32
+    const bool separator = (c == L'/' || c == L'\\');
+#else
+    const bool separator = (c == L'/');
+#endif
+    if (separator)
+    {
+      if (!checkPart())
+        return true;
+    }
+    else
+      part += c;
+  }
+  return !checkPart();
+}
+
+static bool SymlinkTargetIsSafe(const UString &target, size_t parentDepth,
+    const FString &fullPath)
 {
   if (target.IsEmpty())
     return false;
+#ifdef _WIN32
   if (target[0] == L'/' || target[0] == L'\\')
     return false;
   if (target.Len() >= 2 && target[1] == L':')
     return false;
+#else
+  if (target[0] == L'/')
+    return false;
+#endif
   size_t depth = parentDepth;
   UString part;
   auto flush = [&]() -> bool
@@ -514,7 +562,12 @@ static bool SymlinkTargetIsSafe(const UString &target, size_t parentDepth)
     wchar_t c = target[i];
     if (c == 0)
       return false;
-    if (c == L'/' || c == L'\\')
+#ifdef _WIN32
+    const bool separator = (c == L'/' || c == L'\\');
+#else
+    const bool separator = (c == L'/');
+#endif
+    if (separator)
     {
       if (!flush())
         return false;
@@ -522,7 +575,43 @@ static bool SymlinkTargetIsSafe(const UString &target, size_t parentDepth)
     else
       part += c;
   }
-  return flush();
+  if (!flush())
+    return false;
+  return !SymlinkTargetTraversesLink(fullPath, target);
+}
+
+static bool RemoveExistingOutput(const FString &fullPath)
+{
+  NFind::CFileInfo info;
+  if (!info.Find(fullPath))
+    return true;
+  if (info.IsOsSymLink())
+    return NDir::DeleteFileAlways(fullPath);
+  if (info.IsDir())
+    return NDir::RemoveDir(fullPath);
+  return NDir::DeleteFileAlways(fullPath);
+}
+
+static bool SymlinkTargetIsDirectory(const FString &fullPath, const UString &target)
+{
+#ifdef _WIN32
+  if (target.IsEmpty())
+    return false;
+  if (target[target.Len() - 1] == L'/' || target[target.Len() - 1] == L'\\')
+    return true;
+  const int pos = fullPath.ReverseFind_PathSepar();
+  if (pos < 0)
+    return false;
+  FString targetPath = fullPath;
+  targetPath.DeleteFrom((unsigned)(pos + 1));
+  targetPath += ToFString(target);
+  NFind::CFileInfo info;
+  return info.Find(targetPath) && info.IsDir();
+#else
+  (void)fullPath;
+  (void)target;
+  return false;
+#endif
 }
 
 static bool CreateSymlinkFile(const FString &fullPath, const UString &target, bool targetIsDir, std::string &error)
@@ -530,9 +619,9 @@ static bool CreateSymlinkFile(const FString &fullPath, const UString &target, bo
   FString targetF = ToFString(target);
 #ifdef _WIN32
   const DWORD baseFlags = targetIsDir ? SYMBOLIC_LINK_FLAG_DIRECTORY : 0;
-  if (!CreateSymbolicLinkW(fullPath.Ptr(), targetF.Ptr(),
-          baseFlags | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)
-      && !CreateSymbolicLinkW(fullPath.Ptr(), targetF.Ptr(), baseFlags))
+  if (CreateSymbolicLinkW(fullPath.Ptr(), targetF.Ptr(),
+          baseFlags | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE) == 0
+      && CreateSymbolicLinkW(fullPath.Ptr(), targetF.Ptr(), baseFlags) == 0)
   {
     error = "could not create symbolic link";
     return false;
@@ -547,6 +636,8 @@ static bool CreateSymlinkFile(const FString &fullPath, const UString &target, bo
   return true;
 }
 
+static const size_t kMaxSymlinkTargetBytes = 4096;
+
 class CBridgeMemStream Z7_final : public ISequentialOutStream, public CMyUnknownImp
 {
   Z7_IFACES_IMP_UNK_1(ISequentialOutStream)
@@ -560,7 +651,12 @@ Z7_COM7F_IMF(CBridgeMemStream::Write(const void *data, UInt32 size, UInt32 *proc
   if (processedSize)
     *processedSize = size;
   if (size != 0 && data)
-    Data.append((const char *)data, size);
+  {
+    if (Data.size() > kMaxSymlinkTargetBytes || size > kMaxSymlinkTargetBytes - Data.size())
+      Failed = true;
+    else
+      Data.append((const char *)data, size);
+  }
   return S_OK;
 }
 
@@ -629,6 +725,8 @@ public:
   CBridgeMemStream *CurrentMemOut = nullptr;
   FString CurrentFullPath;
   size_t CurrentParentDepth = 0;
+  bool CurrentDuplicateSource = false;
+  std::map<std::string, std::string> OutputSources;
 };
 
 Z7_COM7F_IMF(CBridgeExtractCallback::SetTotal(UInt64 /* total */))
@@ -657,6 +755,7 @@ Z7_COM7F_IMF(CBridgeExtractCallback::GetStream(UInt32 index,
   CurrentMemOut = NULL;
   CurrentFullPath.Empty();
   CurrentParentDepth = 0;
+  CurrentDuplicateSource = false;
   if (!Entries || index >= Entries->size())
     return E_INVALIDARG;
   EntryRecord &entry = (*Entries)[index];
@@ -670,10 +769,23 @@ Z7_COM7F_IMF(CBridgeExtractCallback::GetStream(UInt32 index,
   SafePath safe = MakeSafePath(entry.path);
   entry.output = safe.utf8;
   entry.has_output = true;
+  const bool isDir = (entry.kind == "dir");
+  const std::string rawPath = ToUtf8(entry.path);
+  const auto found = OutputSources.find(entry.output);
+  if (found != OutputSources.end())
+  {
+    if (found->second != rawPath)
+    {
+      entry.write_ok = false;
+      entry.reason = "output path collides with another entry";
+      return S_OK;
+    }
+    CurrentDuplicateSource = true;
+  }
+  OutputSources[entry.output] = rawPath;
 
   FString fullPath;
   std::string error;
-  const bool isDir = (entry.kind == "dir");
   if (!EnsureOutputPath(OutDir, safe.parts, isDir, fullPath, error))
   {
     entry.write_ok = false;
@@ -698,20 +810,35 @@ Z7_COM7F_IMF(CBridgeExtractCallback::GetStream(UInt32 index,
       *outStream = stream.Detach();
       return S_OK;
     }
+    entry.op_code = NArchive::NExtract::NOperationResult::kOK;
+    entry.op_result = "ok";
     if (entry.link_target.empty())
     {
       entry.write_ok = false;
       entry.reason = "missing symbolic link target";
       return S_OK;
     }
+    if (entry.link_target.find('\0') != std::string::npos)
+    {
+      entry.write_ok = false;
+      entry.reason = "invalid symbolic link target";
+      return S_OK;
+    }
     UString target = ToUString(entry.link_target.c_str());
-    if (!SymlinkTargetIsSafe(target, CurrentParentDepth))
+    if (!SymlinkTargetIsSafe(target, CurrentParentDepth, fullPath))
     {
       entry.write_ok = false;
       entry.reason = "unsafe symbolic link target";
       return S_OK;
     }
-    if (!CreateSymlinkFile(fullPath, target, false, error))
+    if (CurrentDuplicateSource && !RemoveExistingOutput(fullPath))
+    {
+      entry.write_ok = false;
+      entry.reason = "could not replace existing output";
+      return S_OK;
+    }
+    if (!CreateSymlinkFile(fullPath, target,
+        SymlinkTargetIsDirectory(fullPath, target), error))
     {
       entry.write_ok = false;
       entry.reason = error;
@@ -724,14 +851,16 @@ Z7_COM7F_IMF(CBridgeExtractCallback::GetStream(UInt32 index,
   {
     if (existing.IsOsSymLink() || existing.IsDir())
     {
-      entry.write_ok = false;
-      entry.reason = "output path exists and is not a regular file";
-      return S_OK;
+      if (!CurrentDuplicateSource || !RemoveExistingOutput(fullPath))
+      {
+        entry.write_ok = false;
+        entry.reason = "output path exists and is not a regular file";
+        return S_OK;
+      }
     }
   }
 
   COutFileStream *fileSpec = new COutFileStream;
-  CMyComPtr<IOutStream> fileRef = fileSpec;
   if (!fileSpec->Create_ALWAYS(fullPath))
   {
     entry.write_ok = false;
@@ -784,17 +913,41 @@ Z7_COM7F_IMF(CBridgeExtractCallback::SetOperationResult(Int32 opRes))
   {
     entry.has_written = true;
     entry.written = CurrentMemOut->Data.size();
-    const std::string targetBytes = CurrentMemOut->Data;
-    UString target = ToUString(targetBytes.c_str());
-    std::string createError;
-    if (entry.write_ok)
+    if (opRes != NArchive::NExtract::NOperationResult::kOK)
     {
-      if (target.IsEmpty() || !SymlinkTargetIsSafe(target, CurrentParentDepth))
+      entry.write_ok = false;
+      if (entry.reason.empty())
+        entry.reason = "symbolic link extraction did not complete";
+    }
+    else if (CurrentMemOut->Failed || CurrentMemOut->Data.size() > kMaxSymlinkTargetBytes)
+    {
+      entry.write_ok = false;
+      if (entry.reason.empty())
+        entry.reason = "symbolic link target is too large";
+    }
+    else if (CurrentMemOut->Data.find('\0') != std::string::npos)
+    {
+      entry.write_ok = false;
+      if (entry.reason.empty())
+        entry.reason = "invalid symbolic link target";
+    }
+    else if (entry.write_ok)
+    {
+      const std::string targetBytes = CurrentMemOut->Data;
+      UString target = ToUString(targetBytes.c_str());
+      std::string createError;
+      if (target.IsEmpty() || !SymlinkTargetIsSafe(target, CurrentParentDepth, CurrentFullPath))
       {
         entry.write_ok = false;
         entry.reason = "unsafe symbolic link target";
       }
-      else if (!CreateSymlinkFile(CurrentFullPath, target, false, createError))
+      else if (CurrentDuplicateSource && !RemoveExistingOutput(CurrentFullPath))
+      {
+        entry.write_ok = false;
+        entry.reason = "could not replace existing output";
+      }
+      else if (!CreateSymlinkFile(CurrentFullPath, target,
+          SymlinkTargetIsDirectory(CurrentFullPath, target), createError))
       {
         entry.write_ok = false;
         entry.reason = createError;
@@ -967,9 +1120,15 @@ static void AddEntryMetadata(EntryRecord &entry, IInArchive *archive, UInt32 ind
   else
   {
     entry.kind = "file";
-    UInt32 posixAttrib = 0;
-    if (GetEntryUInt32(archive, index, kpidPosixAttrib, posixAttrib)
-        && MY_LIN_S_ISLNK(posixAttrib))
+    UInt32 attrib = 0;
+    const bool posixLink =
+        GetEntryUInt32(archive, index, kpidPosixAttrib, attrib)
+        && MY_LIN_S_ISLNK(attrib);
+    const bool unixAttribLink =
+        !posixLink
+        && GetEntryUInt32(archive, index, kpidAttrib, attrib)
+        && MY_LIN_S_ISLNK(attrib >> 16);
+    if (posixLink || unixAttribLink)
     {
       entry.kind = "symlink";
       entry.symlink_in_data = true;
@@ -1055,6 +1214,11 @@ static bool OpenArchiveAnyFormat(LoadedLibrary &loaded, const FString &archivePa
     numFormats = 512;
 
   const UString extension = ArchiveExtensionLower(archivePathU);
+  if (extension != L"zip" && extension != L"rar" && extension != L"7z")
+  {
+    result.message = L"unsupported archive extension";
+    return false;
+  }
   bool extensionMatched = false;
   for (UInt32 i = 0; i < numFormats; ++i)
   {
@@ -1206,9 +1370,9 @@ static void ComputeArchiveStatus(ReportData &report)
   }
   if (report.open_result != "ok")
     has_error = true;
-  if (report.extract_hresult != 0 && report.extract_hresult != 1)
+  if (report.extract_hresult != S_OK && report.extract_hresult != S_FALSE)
     has_error = true;
-  else if (report.extract_hresult == 1)
+  else if (report.extract_hresult == S_FALSE)
     has_warning = true;
   for (const EntryRecord &entry : report.entries)
   {
@@ -1392,16 +1556,10 @@ static FString GetBridgeDirPrefix()
   return NDLL::GetModuleDirPrefix();
 #else
   char buf[4096];
-#ifdef __APPLE__
-  UInt32 size = (UInt32)sizeof(buf);
-  if (_NSGetExecutablePath(buf, &size) != 0)
-    return FString("./");
-#else
   const ssize_t len = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
   if (len <= 0)
     return FString("./");
   buf[len] = 0;
-#endif
   FString s(buf);
   const int pos = s.ReverseFind_PathSepar();
   if (pos >= 0)

@@ -7,12 +7,12 @@ Fork of [ip7z/7zip](https://github.com/ip7z/7zip). Upstream 7-Zip source files a
 
 | | Upstream | This fork |
 |---|---|---|
-| Builds | macOS only, manual | Windows x64, Linux x64, macOS arm64: `7zz`, `7z.dll`/`7z.so` (`Format7zF`), and `7zbridge` |
+| Builds | Manual upstream builds | Windows x64, Linux x64: `7zz`, `7z.dll`/`7z.so` (`Format7zF`), and `7zbridge` |
 | Trigger | manual | push to `main`, daily 03:00 UTC, manual with `force` |
 | Skip unchanged | no | skips when only `DOC/` or `*.md` changed |
-| Flags | makefile defaults | MSVC `/arch:AVX2 /GL /Gw /Ob3 /O2` + `/LTCG`; GCC `-march=x86-64-v3 -O3 -flto` `--gc-sections`; clang `-mcpu=apple-m1 -O3 -flto=thin` |
+| Flags | makefile defaults | MSVC `/arch:AVX2 /GL /Gw /Ob3 /O2` + `/LTCG`; GCC `-march=x86-64-v3 -O3 -flto` `--gc-sections` |
 | Test | `7zz b` benchmark | same benchmark on every platform, plus `7zbridge --protocol` and bridge extraction tests |
-| Failed build | log artifact, macOS only | `build.log` printed and uploaded per platform |
+| Failed build | log artifact, upstream builds only | all build logs printed and uploaded per platform |
 | Output | artifacts, 7 days | rolling `nightly` release with zip archives and SHA-256/512 |
 
 ## Binaries
@@ -21,14 +21,12 @@ The `nightly` release is deleted and recreated on every build:
 
 - `7zz-x86_64-pc-windows-msvc-<version>-<sha>.zip`
 - `7zz-x86_64-unknown-linux-gnu-<version>-<sha>.zip`
-- `7zz-aarch64-apple-darwin-<version>-<sha>.zip`
 - `7zbridge-x86_64-pc-windows-msvc-<version>-<sha>.zip` (`7zbridge.exe`, `7z.dll`)
 - `7zbridge-x86_64-unknown-linux-gnu-<version>-<sha>.zip` (`7zbridge`, `7z.so`)
-- `7zbridge-aarch64-apple-darwin-<version>-<sha>.zip` (`7zbridge`, `7z.so`)
 
 The `7zbridge-*` archives are the runtime tools used by WorkshopDecompressor. The `7zz` archives remain for standalone use and benchmark fixture creation.
 
-x86-64 builds need Haswell (2013) or Zen (2017); arm64 needs macOS 11.
+x86-64 builds need Haswell (2013) or Zen (2017).
 
 ## 7zbridge
 
